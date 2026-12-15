@@ -2,40 +2,52 @@
 
 Standalone Android sender for streaming local phone audio to Google Cast receivers such as Google Nest Mini (2nd gen). This project is independent of JIT Glass Player.
 
-## Connection model
+## Connection and discovery
 
-- Uses the official Google Cast Android Sender SDK and AndroidX MediaRouter for Cast discovery, route selection, session lifecycle and remote playback.
-- The Nest Mini is discovered over Wi-Fi, not as a Bluetooth audio device. Bluetooth pairing is a separate optional speaker feature and is not used by this app's Cast path.
+- Uses the official Google Cast Android Sender SDK and AndroidX MediaRouter for Cast discovery, route selection, session lifecycle, remote playback and reconnection.
+- The Nest Mini is discovered over Wi-Fi using Cast, not as a Bluetooth audio device. Bluetooth pairing is a separate optional speaker feature and is not used by this app's Cast path.
 - The phone and Nest Mini must be on the same reachable LAN. Guest-network isolation, AP/client isolation, VPN routing and multicast filtering can prevent discovery or playback.
-- The app's readiness panel reports active Wi-Fi status and the phone's LAN IPv4 address.
+- The readiness panel reports Android's active Wi-Fi state, the phone's LAN IPv4 address and Android 17 local-network permission state.
+- Cast Output Switcher integration is enabled, including transfer back to local playback.
+
+## Android 17 / API 37
+
+- `compileSdk 37`, `targetSdk 37`, `minSdk 26`.
+- Declares and requests `android.permission.ACCESS_LOCAL_NETWORK` at runtime on API 37+. Cast discovery and local HTTP streaming are gated until the user grants access.
+- Android 16 and earlier do not request the new permission.
+- Uses Android Gradle Plugin 9.5.0, Gradle 9.6.0 and Kotlin Gradle Plugin 2.4.10 for API 37 and Cast SDK compatibility.
 
 ## Local audio delivery
 
 - MediaStore is used to browse audio files.
-- A temporary local HTTP server publishes only the selected track to the Cast receiver.
-- The server binds on all local interfaces but advertises the IPv4 address from Android's active Wi-Fi network, rather than guessing the first private interface.
+- A foreground media-playback service owns the temporary HTTP server so the selected track remains reachable while the Activity is backgrounded or recreated.
+- Only the selected track is published, behind a random per-track token.
+- The server advertises the IPv4 address from Android's active Wi-Fi network rather than guessing the first private interface.
 - GET, HEAD and single byte-range requests are supported for receiver-side seeking. Invalid and unsatisfiable ranges return HTTP 416.
-- The server is stopped when the Cast session ends or the app is destroyed.
+- The service posts an ongoing notification with a Stop action and ends when the Cast session ends or the user stops streaming.
 
-## Android and dependency compatibility
-
-- compileSdk 36, targetSdk 35, minSdk 26.
-- AndroidX MediaRouter is pinned to stable 1.8.1 to avoid resolving a 1.9.0 beta artifact that requires a newer Android Gradle Plugin and compile SDK.
-- Keeping targetSdk below 37 means Android 17's new ACCESS_LOCAL_NETWORK runtime permission is not yet required; apps targeting 37+ must adopt the Cast output-switcher path or request that permission. See the Android local-network permission guidance before raising targetSdk.
-- Android 17 device testing is still required.
-
-## Build
+## Build and automated validation
 
 ```bash
 gradle assembleDebug
+gradle testDebugUnitTest
 ```
 
-GitHub Actions builds and uploads the debug APK as the `nest-mini-cast-debug` artifact.
+GitHub Actions builds the debug APK and runs the unit-test task on every push and pull request. The artifact is named `nest-mini-cast-api37-debug`.
 
-## Known validation boundary
+## Physical-device validation still required
 
-A successful APK build does not prove discovery or playback on a physical Nest Mini. Test on the actual speaker and phone, with both on the same Wi-Fi network. Codec compatibility is receiver-dependent and must be verified format by format; the app does not claim universal codec support.
+A successful build and unit-test task do not prove discovery or playback on a physical Nest Mini. Test on the actual speaker and phone, with both on the same Wi-Fi network and the speaker fully configured in Google Home. Verify:
+1. Android 17 local-network permission prompt and grant/deny behavior.
+2. Nest Mini appears in the Cast route picker.
+3. Track loads and plays from the phone's local library.
+4. Seeking works (HTTP byte ranges).
+5. Playback continues when the app is backgrounded or its Activity is recreated.
+6. Stop action and Cast disconnect release the foreground service.
+7. Output Switcher can transfer playback back to the phone.
+
+Codec compatibility is receiver-dependent and must be verified format by format; the app does not claim universal codec support.
 
 ## Privacy
 
-Only the currently selected local track is published while casting. The HTTP endpoint uses a random per-track token. No audio is uploaded to a third-party server.
+Only the currently selected local track is published while casting. The local HTTP endpoint uses a random per-track token. No audio is uploaded to a third-party server.
