@@ -2,6 +2,11 @@ package com.powerwizardlabz.nestminicast
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.ComponentName
+import android.os.IBinder
 import android.database.Cursor
 import android.net.Uri
 import android.net.ConnectivityManager
@@ -27,7 +32,7 @@ import com.google.android.gms.cast.framework.CastButtonFactory
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
 import com.google.android.gms.cast.MediaLoadRequestData
-import com.powerwizardlabz.nestminicast.media.LocalAudioServer
+import com.powerwizardlabz.nestminicast.media.LocalAudioServerService
 
 class MainActivity : AppCompatActivity() {
     private data class Track(
@@ -42,11 +47,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var root: LinearLayout
     private lateinit var status: TextView
     private lateinit var networkStatus: TextView
-    private lateinit var server: LocalAudioServer
+    private var streamingService: LocalAudioServerService? = null
+    private var castInitialized = false
     private var castContext: CastContext? = null
-    private var activeToken: String? = null
     private var lastNetworkSummary = "Network status not checked yet."
     private val tracks = mutableListOf<Track>()
+
+    private val localNetworkPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) initializeCast()
+        else status.text = "Local network access is needed to discover Nest Mini speakers and stream audio. Grant it in Android Settings."
+    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -62,7 +74,7 @@ class MainActivity : AppCompatActivity() {
             status.text = "Connected to ${session.castDevice?.friendlyName ?: "Cast device"}"
         }
         override fun onSessionEnded(session: CastSession, error: Int) {
-            stopLocalServer()
+            stopStreamingService()
             status.text = "Disconnected. Select a speaker to connect."
         }
         override fun onSessionStarting(session: CastSession) { status.text = "Connecting to speaker…" }
@@ -75,15 +87,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        server = LocalAudioServer(contentResolver, getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager)
         buildScreen()
-        try {
-            castContext = CastContext.getSharedInstance(this)
-            castContext?.sessionManager?.addSessionManagerListener(sessionListener, CastSession::class.java)
-        } catch (e: Exception) {
-            status.text = "Google Play services Cast is unavailable: ${e.localizedMessage ?: "unknown error"}"
-        }
         refreshNetworkDiagnostics()
+        requestLocalNetworkPermissionIfNeeded()
         requestAudioPermissionIfNeeded()
     }
 
@@ -122,6 +128,9 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(networkStatus)
         root.addView(controlButton("Check Wi-Fi / Cast readiness") { refreshNetworkDiagnostics() })
+        if (Build.VERSION.SDK_INT >= 37) {
+            root.addView(controlButton("Grant local network access") { requestLocalNetworkPermission() })
+        }
         CastButtonFactory.setUpMediaRouteButton(applicationContext, castButton)
 
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -129,7 +138,7 @@ class MainActivity : AppCompatActivity() {
         controls.addView(controlButton("Play") { castContext?.sessionManager?.currentCastSession?.remoteMediaClient?.play() })
         controls.addView(controlButton("Stop") {
             castContext?.sessionManager?.currentCastSession?.remoteMediaClient?.stop()
-            stopLocalServer()
+            stopStreamingService()
         })
         root.addView(controls)
 
@@ -152,13 +161,42 @@ class MainActivity : AppCompatActivity() {
         val ipv4 = lp?.linkAddresses?.firstOrNull {
             it.address is java.net.Inet4Address && !it.address.isLoopbackAddress
         }?.address?.hostAddress
+        val hasLocalPermission = Build.VERSION.SDK_INT < 37 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
         lastNetworkSummary = when {
+            !hasLocalPermission -> "Android 17 local-network permission is not granted. Allow it to discover Cast speakers."
             network == null -> "No active network. Connect your phone to Wi-Fi."
             !wifi -> "Active network is not Wi-Fi. Cast devices normally need the same Wi-Fi LAN."
             ipv4.isNullOrBlank() -> "Wi-Fi is connected, but no usable IPv4 address was found."
             else -> "Wi-Fi connected · phone LAN address $ipv4. Ensure Nest Mini is on this same network and client/AP isolation is disabled."
         }
         networkStatus.text = lastNetworkSummary
+    }
+
+    private fun requestLocalNetworkPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 37) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) initializeCast()
+            else requestLocalNetworkPermission()
+        } else initializeCast()
+    }
+
+    private fun requestLocalNetworkPermission() {
+        if (Build.VERSION.SDK_INT >= 37 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
+        ) localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        else initializeCast()
+    }
+
+    private fun initializeCast() {
+        if (castInitialized) return
+        try {
+            castContext = CastContext.getSharedInstance(this)
+            castContext?.sessionManager?.addSessionManagerListener(sessionListener, CastSession::class.java)
+            castInitialized = true
+            status.text = "Local network access ready. Tap the Cast icon to find your Nest Mini."
+        } catch (e: Exception) {
+            status.text = "Google Play services Cast is unavailable: ${e.localizedMessage ?: "unknown error"}"
+        }
     }
 
     private fun castErrorText(code: Int): String =
@@ -243,38 +281,71 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun castTrack(track: Track) {
+        if (Build.VERSION.SDK_INT >= 37 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestLocalNetworkPermission()
+            return
+        }
         val session = castContext?.sessionManager?.currentCastSession
         val remote = session?.remoteMediaClient
         if (session == null || remote == null) {
             Toast.makeText(this, "Connect to your Nest Mini using the Cast icon first.", Toast.LENGTH_LONG).show()
             return
         }
+        val serviceIntent = Intent(this, LocalAudioServerService::class.java)
         try {
-            if (!server.isAlive) server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
-            val size = contentResolver.openAssetFileDescriptor(track.uri, "r")?.use { it.length } ?: -1L
-            if (size <= 0) {
-                Toast.makeText(this, "This audio file cannot be streamed.", Toast.LENGTH_LONG).show()
-                return
+            ContextCompat.startForegroundService(this, serviceIntent)
+            val connection = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                    val service = (binder as? LocalAudioServerService.LocalBinder)?.service
+                    if (service == null) {
+                        status.text = "Could not connect to the background streaming service."
+                        unbindService(this)
+                        return
+                    }
+                    streamingService = service
+                    try {
+                        val size = contentResolver.openAssetFileDescriptor(track.uri, "r")?.use { it.length } ?: -1L
+                        if (size <= 0) {
+                            status.text = "This audio file cannot be streamed."
+                            stopStreamingService()
+                            unbindService(this)
+                            return
+                        }
+                        val published = service.publish(track.uri, track.mime, size)
+                        val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MUSIC_TRACK).apply {
+                            putString(MediaMetadata.KEY_TITLE, track.title)
+                            putString(MediaMetadata.KEY_ARTIST, track.artist)
+                        }
+                        val media = MediaInfo.Builder(published.url)
+                            .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
+                            .setContentType(track.mime)
+                            .setMetadata(metadata)
+                            .setStreamDuration(track.duration)
+                            .build()
+                        remote.load(MediaLoadRequestData.Builder().setMediaInfo(media).build())
+                        status.text = "Sending “${track.title}” to ${session.castDevice?.friendlyName ?: "speaker"}…"
+                    } catch (e: Exception) {
+                        status.text = "Could not start local streaming: ${e.localizedMessage ?: "unknown error"}. ${lastNetworkSummary}"
+                        stopStreamingService()
+                    }
+                    unbindService(this)
+                }
+                override fun onServiceDisconnected(name: ComponentName?) {
+                    streamingService = null
+                }
             }
-            stopPublishedTrackOnly()
-            val published = server.publish(track.uri, track.mime, size)
-            activeToken = published.token
-
-            val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MUSIC).apply {
-                putString(MediaMetadata.KEY_TITLE, track.title)
-                putString(MediaMetadata.KEY_ARTIST, track.artist)
-            }
-            val media = MediaInfo.Builder(published.url)
-                .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
-                .setContentType(track.mime)
-                .setMetadata(metadata)
-                .setStreamDuration(track.duration)
-                .build()
-            remote.load(MediaLoadRequestData.Builder().setMediaInfo(media).build())
-            status.text = "Sending “${track.title}” to ${session.castDevice?.friendlyName ?: "speaker"}…"
+            bindService(serviceIntent, connection, Context.BIND_AUTO_CREATE)
         } catch (e: Exception) {
-            status.text = "Could not start local streaming: ${e.localizedMessage ?: "unknown error"}. $lastNetworkSummary"
+            status.text = "Could not start background streaming: ${e.localizedMessage ?: "unknown error"}"
         }
+    }
+
+    private fun stopStreamingService() {
+        streamingService?.stopStreaming()
+        streamingService = null
+        stopService(Intent(this, LocalAudioServerService::class.java))
     }
 
     private fun stopPublishedTrackOnly() {
@@ -299,7 +370,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         castContext?.sessionManager?.removeSessionManagerListener(sessionListener, CastSession::class.java)
-        stopLocalServer()
         super.onDestroy()
     }
 }
