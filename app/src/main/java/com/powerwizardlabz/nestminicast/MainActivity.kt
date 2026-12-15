@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
@@ -11,7 +13,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.MediaRouteButton
+import androidx.mediarouter.app.MediaRouteButton
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var server: LocalAudioServer
     private var castContext: CastContext? = null
     private var activeToken: String? = null
+    private var lastNetworkSummary = "Network status not checked yet."
     private val tracks = mutableListOf<Track>()
 
     private val permissionLauncher = registerForActivityResult(
@@ -62,10 +65,10 @@ class MainActivity : AppCompatActivity() {
             status.text = "Disconnected. Select a speaker to connect."
         }
         override fun onSessionStarting(session: CastSession) { status.text = "Connecting to speaker…" }
-        override fun onSessionStartFailed(session: CastSession, error: Int) { status.text = "Could not connect (error $error)." }
+        override fun onSessionStartFailed(session: CastSession, error: Int) { status.text = castErrorText(error) }
         override fun onSessionEnding(session: CastSession) {}
         override fun onSessionResuming(session: CastSession, sessionId: String) {}
-        override fun onSessionResumeFailed(session: CastSession, error: Int) { status.text = "Reconnect failed (error $error)." }
+        override fun onSessionResumeFailed(session: CastSession, error: Int) { status.text = "Reconnect failed. ${castErrorText(error)}" }
         override fun onSessionSuspended(session: CastSession, reason: Int) { status.text = "Speaker connection paused." }
     }
 
@@ -79,6 +82,7 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             status.text = "Google Play services Cast is unavailable: ${e.localizedMessage ?: "unknown error"}"
         }
+        refreshNetworkDiagnostics()
         requestAudioPermissionIfNeeded()
     }
 
@@ -110,6 +114,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 12, 0, 20)
         }
         root.addView(status)
+        root.addView(controlButton("Check Wi-Fi / Cast readiness") { refreshNetworkDiagnostics() })
         CastButtonFactory.setUpMediaRouteButton(applicationContext, castButton)
 
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -130,6 +135,27 @@ class MainActivity : AppCompatActivity() {
         root.addView(libraryTitle)
         setContentView(root)
     }
+
+    private fun refreshNetworkDiagnostics() {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork
+        val caps = network?.let { cm.getNetworkCapabilities(it) }
+        val lp = network?.let { cm.getLinkProperties(it) }
+        val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val ipv4 = lp?.linkAddresses?.firstOrNull {
+            it.address is java.net.Inet4Address && !it.address.isLoopbackAddress
+        }?.address?.hostAddress
+        lastNetworkSummary = when {
+            network == null -> "No active network. Connect your phone to Wi-Fi."
+            !wifi -> "Active network is not Wi-Fi. Cast devices normally need the same Wi-Fi LAN."
+            ipv4.isNullOrBlank() -> "Wi-Fi is connected, but no usable IPv4 address was found."
+            else -> "Wi-Fi connected · phone LAN address $ipv4. Ensure Nest Mini is on this same network and client/AP isolation is disabled."
+        }
+        status.text = lastNetworkSummary
+    }
+
+    private fun castErrorText(code: Int): String =
+        "Cast connection failed (status $code). Check that phone and Nest Mini share Wi-Fi, Google Play services are updated, and the speaker has completed Google Home setup."
 
     private fun controlButton(label: String, action: () -> Unit) =
         Button(this).apply { text = label; setOnClickListener { action() } }
@@ -240,7 +266,7 @@ class MainActivity : AppCompatActivity() {
             remote.load(MediaLoadRequestData.Builder().setMediaInfo(media).build())
             status.text = "Sending “${track.title}” to ${session.castDevice?.friendlyName ?: "speaker"}…"
         } catch (e: Exception) {
-            status.text = "Could not start local streaming: ${e.localizedMessage ?: "unknown error"}"
+            status.text = "Could not start local streaming: ${e.localizedMessage ?: "unknown error"}. $lastNetworkSummary"
         }
     }
 
@@ -257,6 +283,11 @@ class MainActivity : AppCompatActivity() {
     private fun formatDuration(ms: Long): String {
         val total = ms / 1000
         return "%d:%02d".format(total / 60, total % 60)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::status.isInitialized) refreshNetworkDiagnostics()
     }
 
     override fun onDestroy() {
