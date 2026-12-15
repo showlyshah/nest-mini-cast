@@ -17,6 +17,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import fi.iki.elonen.NanoHTTPD
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.framework.CastContext
@@ -178,7 +179,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderTracks() {
-        root.removeViews(5, (root.childCount - 5).coerceAtLeast(0))
+        root.removeViews(4, (root.childCount - 4).coerceAtLeast(0))
         if (tracks.isEmpty()) {
             root.addView(TextView(this).apply {
                 text = "No music found. Add audio files to your phone and refresh."
@@ -216,7 +217,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         try {
-            if (!server.isAlive) server.start(SOCKET_READ_TIMEOUT, false)
+            if (!server.isAlive) server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             val size = contentResolver.openAssetFileDescriptor(track.uri, "r")?.use { it.length } ?: -1L
             if (size <= 0) {
                 Toast.makeText(this, "This audio file cannot be streamed.", Toast.LENGTH_LONG).show()
