@@ -35,5 +35,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("com.google.android.material:material:1.13.0")
     implementation("com.google.android.gms:play-services-cast-framework:23.0.0")
+    // Prevent transitive beta MediaRouter metadata from requiring AGP 9.1 / API 37.
+    implementation("androidx.mediarouter:mediarouter:1.8.1") {
+        version { strictly("1.8.1") }
+    }
     implementation("org.nanohttpd:nanohttpd:2.3.1")
 }
