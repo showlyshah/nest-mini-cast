@@ -23,12 +23,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.13"
+          gradle-version: "9.3.1"
       - name: Build debug APK
         run: gradle assembleDebug
+      - name: Run unit tests
+        run: gradle testDebugUnitTest
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: nest-mini-cast-debug
+          name: nest-mini-cast-api37-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
