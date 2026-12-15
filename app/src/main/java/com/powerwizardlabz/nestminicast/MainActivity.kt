@@ -24,7 +24,6 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import fi.iki.elonen.NanoHTTPD
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.framework.CastContext
@@ -346,16 +345,6 @@ class MainActivity : AppCompatActivity() {
         streamingService?.stopStreaming()
         streamingService = null
         stopService(Intent(this, LocalAudioServerService::class.java))
-    }
-
-    private fun stopPublishedTrackOnly() {
-        activeToken?.let { server.unpublish(it) }
-        activeToken = null
-    }
-
-    private fun stopLocalServer() {
-        stopPublishedTrackOnly()
-        if (server.isAlive) server.stop()
     }
 
     private fun formatDuration(ms: Long): String {
