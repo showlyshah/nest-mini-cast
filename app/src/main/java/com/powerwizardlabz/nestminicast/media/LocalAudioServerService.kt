@@ -78,6 +78,11 @@ class LocalAudioServerService : Service() {
 
     @Synchronized
     fun stopStreaming() {
+        try {
+            castContext?.sessionManager?.currentCastSession?.remoteMediaClient?.stop()
+        } catch (_: Exception) {
+            // The Cast session may already have ended.
+        }
         activeToken?.let(server::unpublish)
         activeToken = null
         if (::server.isInitialized && server.isAlive) server.stop()
