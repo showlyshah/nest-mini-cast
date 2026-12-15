@@ -212,7 +212,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderTracks() {
-        root.removeViews(4, (root.childCount - 4).coerceAtLeast(0))
+        root.removeViews(5, (root.childCount - 5).coerceAtLeast(0))
         if (tracks.isEmpty()) {
             root.addView(TextView(this).apply {
                 text = "No music found. Add audio files to your phone and refresh."
