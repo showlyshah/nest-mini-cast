@@ -8,7 +8,7 @@ Standalone Android sender for streaming local phone audio to Google Cast receive
 - The Nest Mini is discovered over Wi-Fi using Cast, not as a Bluetooth audio device. Bluetooth pairing is a separate optional speaker feature and is not used by this app's Cast path.
 - The phone and Nest Mini must be on the same reachable LAN. Guest-network isolation, AP/client isolation, VPN routing and multicast filtering can prevent discovery or playback.
 - The readiness panel reports Android's active Wi-Fi state, the phone's LAN IPv4 address and Android 17 local-network permission state.
-- Cast Output Switcher integration is enabled, including transfer back to local playback.
+- The AndroidX media-transfer receiver is declared for Cast system-routing integration. The app does not advertise transfer back to the phone yet because it has no local playback engine; this avoids offering a handoff that cannot resume audio locally.
 
 ## Android 17 / API 37
 
@@ -44,7 +44,7 @@ A successful build and unit-test task do not prove discovery or playback on a ph
 4. Seeking works (HTTP byte ranges).
 5. Playback continues when the app is backgrounded or its Activity is recreated.
 6. Stop action and Cast disconnect release the foreground service.
-7. Output Switcher can transfer playback back to the phone.
+7. Confirm Cast routing remains available from the app and Android system UI; phone-speaker handoff is intentionally not offered until local playback is implemented.
 
 Codec compatibility is receiver-dependent and must be verified format by format; the app does not claim universal codec support.
 
