@@ -13,7 +13,9 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.powerwizardlabz.nestminicast.MainActivity
-import com.powerwizardlabz.nestminicast.R
+import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.framework.CastSession
+import com.google.android.gms.cast.framework.SessionManagerListener
 import fi.iki.elonen.NanoHTTPD
 
 /**
@@ -28,6 +30,18 @@ class LocalAudioServerService : Service() {
     private val binder = LocalBinder()
     private lateinit var server: LocalAudioServer
     private var activeToken: String? = null
+    private var castContext: CastContext? = null
+    private val castSessionListener = object : SessionManagerListener<CastSession> {
+        override fun onSessionStarted(session: CastSession, sessionId: String) {}
+        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {}
+        override fun onSessionStarting(session: CastSession) {}
+        override fun onSessionStartFailed(session: CastSession, error: Int) { stopStreaming() }
+        override fun onSessionEnding(session: CastSession) {}
+        override fun onSessionEnded(session: CastSession, error: Int) { stopStreaming() }
+        override fun onSessionResuming(session: CastSession, sessionId: String) {}
+        override fun onSessionResumeFailed(session: CastSession, error: Int) { stopStreaming() }
+        override fun onSessionSuspended(session: CastSession, reason: Int) {}
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -36,6 +50,12 @@ class LocalAudioServerService : Service() {
             getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         )
         createNotificationChannel()
+        try {
+            castContext = CastContext.getSharedInstance(this)
+            castContext?.sessionManager?.addSessionManagerListener(castSessionListener, CastSession::class.java)
+        } catch (_: Exception) {
+            // The sender Activity surfaces Cast initialization errors; the service remains a media endpoint.
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -66,6 +86,7 @@ class LocalAudioServerService : Service() {
     }
 
     override fun onDestroy() {
+        castContext?.sessionManager?.removeSessionManagerListener(castSessionListener, CastSession::class.java)
         activeToken?.let(server::unpublish)
         if (::server.isInitialized && server.isAlive) server.stop()
         super.onDestroy()
