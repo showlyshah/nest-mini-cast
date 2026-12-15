@@ -19,6 +19,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import androidx.mediarouter.app.MediaRouteButton
+import androidx.mediarouter.media.MediaRouter
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,6 +51,8 @@ class MainActivity : AppCompatActivity() {
     private var castInitialized = false
     private var audioPermissionRequested = false
     private var castContext: CastContext? = null
+    private var mediaRouter: MediaRouter? = null
+    private var castScanActive = false
     private var lastNetworkSummary = "Network status not checked yet."
     private val tracks = mutableListOf<Track>()
 
@@ -65,6 +68,13 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) loadLibrary() else status.text = "Allow audio access to browse music on this phone."
+    }
+
+
+    private val routeCallback = object : MediaRouter.Callback() {
+        override fun onRouteAdded(router: MediaRouter, route: MediaRouter.RouteInfo) = updateCastDiscoveryStatus()
+        override fun onRouteRemoved(router: MediaRouter, route: MediaRouter.RouteInfo) = updateCastDiscoveryStatus()
+        override fun onRouteChanged(router: MediaRouter, route: MediaRouter.RouteInfo) = updateCastDiscoveryStatus()
     }
 
     private val sessionListener = object : SessionManagerListener<CastSession> {
@@ -127,11 +137,12 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 12)
         }
         root.addView(networkStatus)
-        root.addView(controlButton("Check Wi-Fi / Cast readiness") { refreshNetworkDiagnostics() })
+        root.addView(controlButton("Find Cast speakers") { startCastDiscovery() })
+        root.addView(controlButton("Check Wi-Fi / Cast readiness") { refreshNetworkDiagnostics(); startCastDiscovery() })
         if (Build.VERSION.SDK_INT >= 37) {
             root.addView(controlButton("Grant local network access") { requestLocalNetworkPermission() })
         }
-        CastButtonFactory.setUpMediaRouteButton(applicationContext, castButton)
+        CastButtonFactory.setUpMediaRouteButton(this, castButton)
 
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         controls.addView(controlButton("Pause") { castContext?.sessionManager?.currentCastSession?.remoteMediaClient?.pause() })
@@ -197,10 +208,43 @@ class MainActivity : AppCompatActivity() {
         try {
             castContext = CastContext.getSharedInstance(this)
             castContext?.sessionManager?.addSessionManagerListener(sessionListener, CastSession::class.java)
+            mediaRouter = MediaRouter.getInstance(this)
             castInitialized = true
-            status.text = "Local network access ready. Tap the Cast icon to find your Nest Mini."
+            status.text = "Cast is ready. Tap Find Cast speakers to scan your Wi-Fi."
+            startCastDiscovery()
         } catch (e: Exception) {
             status.text = "Google Play services Cast is unavailable: ${e.localizedMessage ?: "unknown error"}"
+        }
+    }
+
+
+    private fun startCastDiscovery() {
+        val context = castContext
+        val router = mediaRouter
+        if (context == null || router == null) {
+            status.text = "Cast is not initialized yet. Grant local-network access and try again."
+            return
+        }
+        try {
+            router.addCallback(context.mergedSelector, routeCallback, MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN)
+            castScanActive = true
+            status.text = "Scanning this Wi-Fi for Google Cast speakers…"
+            updateCastDiscoveryStatus()
+        } catch (e: Exception) {
+            status.text = "Could not start Cast discovery: ${e.localizedMessage ?: "unknown error"}"
+        }
+    }
+
+    private fun updateCastDiscoveryStatus() {
+        val router = mediaRouter ?: return
+        val selector = castContext?.mergedSelector ?: return
+        val found = router.routes.filter { it.isEnabled && it.matchesSelector(selector) }
+        runOnUiThread {
+            if (found.isNotEmpty()) {
+                status.text = "Found ${found.size} Cast device(s): ${found.joinToString { it.name }}. Tap the Cast icon to connect."
+            } else if (castScanActive) {
+                status.text = "Scanning for Cast devices… None found yet. Check same Wi-Fi, Google Home setup, VPN and router client isolation."
+            }
         }
     }
 
@@ -373,6 +417,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         castContext?.sessionManager?.removeSessionManagerListener(sessionListener, CastSession::class.java)
+        if (castScanActive) mediaRouter?.removeCallback(routeCallback)
         super.onDestroy()
     }
 }
