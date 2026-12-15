@@ -48,6 +48,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var networkStatus: TextView
     private var streamingService: LocalAudioServerService? = null
     private var castInitialized = false
+    private var audioPermissionRequested = false
     private var castContext: CastContext? = null
     private var lastNetworkSummary = "Network status not checked yet."
     private val tracks = mutableListOf<Track>()
@@ -57,6 +58,7 @@ class MainActivity : AppCompatActivity() {
     ) { granted ->
         if (granted) initializeCast()
         else status.text = "Local network access is needed to discover Nest Mini speakers and stream audio. Grant it in Android Settings."
+        requestAudioPermissionIfNeeded()
     }
 
     private val permissionLauncher = registerForActivityResult(
@@ -89,7 +91,6 @@ class MainActivity : AppCompatActivity() {
         buildScreen()
         refreshNetworkDiagnostics()
         requestLocalNetworkPermissionIfNeeded()
-        requestAudioPermissionIfNeeded()
     }
 
     private fun buildScreen() {
@@ -174,9 +175,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestLocalNetworkPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= 37) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) initializeCast()
-            else requestLocalNetworkPermission()
-        } else initializeCast()
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) {
+                initializeCast()
+                requestAudioPermissionIfNeeded()
+            } else requestLocalNetworkPermission()
+        } else {
+            initializeCast()
+            requestAudioPermissionIfNeeded()
+        }
     }
 
     private fun requestLocalNetworkPermission() {
@@ -205,6 +211,8 @@ class MainActivity : AppCompatActivity() {
         Button(this).apply { text = label; setOnClickListener { action() } }
 
     private fun requestAudioPermissionIfNeeded() {
+        if (audioPermissionRequested) return
+        audioPermissionRequested = true
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
             else Manifest.permission.READ_EXTERNAL_STORAGE
         if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
@@ -354,7 +362,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::status.isInitialized) refreshNetworkDiagnostics()
+        if (::status.isInitialized) {
+            refreshNetworkDiagnostics()
+            if (Build.VERSION.SDK_INT >= 37 &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+            ) initializeCast()
+        }
     }
 
     override fun onDestroy() {
