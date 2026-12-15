@@ -115,7 +115,13 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 12, 0, 20)
         }
         root.addView(status)
-        networkStatus = TextView(this).apply {\n            textSize = 12f\n            setTextColor(0xFF8D9AAF.toInt())\n            setPadding(0, 0, 0, 12)\n        }\n        root.addView(networkStatus)\n        root.addView(controlButton("Check Wi-Fi / Cast readiness") { refreshNetworkDiagnostics() })
+        networkStatus = TextView(this).apply {
+            textSize = 12f
+            setTextColor(0xFF8D9AAF.toInt())
+            setPadding(0, 0, 0, 12)
+        }
+        root.addView(networkStatus)
+        root.addView(controlButton("Check Wi-Fi / Cast readiness") { refreshNetworkDiagnostics() })
         CastButtonFactory.setUpMediaRouteButton(applicationContext, castButton)
 
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
