@@ -41,6 +41,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var root: LinearLayout
     private lateinit var status: TextView
+    private lateinit var networkStatus: TextView
     private lateinit var server: LocalAudioServer
     private var castContext: CastContext? = null
     private var activeToken: String? = null
@@ -74,7 +75,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        server = LocalAudioServer(contentResolver)
+        server = LocalAudioServer(contentResolver, getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager)
         buildScreen()
         try {
             castContext = CastContext.getSharedInstance(this)
@@ -114,7 +115,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 12, 0, 20)
         }
         root.addView(status)
-        root.addView(controlButton("Check Wi-Fi / Cast readiness") { refreshNetworkDiagnostics() })
+        networkStatus = TextView(this).apply {\n            textSize = 12f\n            setTextColor(0xFF8D9AAF.toInt())\n            setPadding(0, 0, 0, 12)\n        }\n        root.addView(networkStatus)\n        root.addView(controlButton("Check Wi-Fi / Cast readiness") { refreshNetworkDiagnostics() })
         CastButtonFactory.setUpMediaRouteButton(applicationContext, castButton)
 
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -151,7 +152,7 @@ class MainActivity : AppCompatActivity() {
             ipv4.isNullOrBlank() -> "Wi-Fi is connected, but no usable IPv4 address was found."
             else -> "Wi-Fi connected · phone LAN address $ipv4. Ensure Nest Mini is on this same network and client/AP isolation is disabled."
         }
-        status.text = lastNetworkSummary
+        networkStatus.text = lastNetworkSummary
     }
 
     private fun castErrorText(code: Int): String =
